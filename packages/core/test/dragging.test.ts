@@ -78,7 +78,7 @@ describe('setDragging', () => {
     engine.destroy()
   })
 
-  it('re-including a dragged item FLIP-animates it from its last (caller-set) transform into its packed slot, not an instant snap', () => {
+  it('re-including a dragged item FLIP-animates it from its last (caller-set) transform into its packed slot, not an instant snap', async () => {
     const container = makeContainer(500)
     const a = makeEl(0, 50)
     const b = makeEl(0, 30)
@@ -90,14 +90,17 @@ describe('setDragging', () => {
       { id: 'b', el: b, order: 1 },
     ])
 
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    })
+
     engine.setDragging('a')
     a.style.transform = 'translate(123px, 456px)'
 
     engine.setDragging(null)
 
-    // mk-item-enter was already added back when 'a' was first ever placed (by design it's
-    // never removed — see §5.2), so the real signal that this went through the FLIP/"moving"
-    // path rather than an instant re-placement is mk-item-moving plus a real transition value.
+    // Signal that this went through the FLIP/"moving" path rather than an instant
+    // re-placement: mk-item-moving plus a real transition value.
     expect(a.classList.contains('mk-item-moving')).toBe(true)
     expect(a.style.transition).toContain('transform')
     expect(a.style.transform).toBe('translate(0px, 0px)') // back in its normal packed slot

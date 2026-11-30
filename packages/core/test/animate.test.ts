@@ -27,8 +27,14 @@ function makeContainer(width: number): HTMLElement {
   return el
 }
 
+function waitForMotionReady() {
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  })
+}
+
 describe('animate — default on', () => {
-  it('positions a newly-mounted item instantly, with a fade-in (opacity only, no scale/size change) and the mk-item-enter class', () => {
+  it('snaps the opening pack into place — no fade, no FLIP, so the grid does not run in', () => {
     const container = makeContainer(500)
     const a = makeEl(0, 50)
     container.appendChild(a)
@@ -36,27 +42,74 @@ describe('animate — default on', () => {
     const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([{ id: 'a', el: a }])
 
-    // The *final* state after the enter sequence: correct position, full opacity.
     expect(a.style.transform).toBe('translate(0px, 0px)')
     expect(a.style.opacity).toBe('1')
-    expect(a.classList.contains('mk-item-enter')).toBe(true)
-    expect(a.style.transition).toContain('transform')
-    expect(a.style.transform).not.toContain('scale') // dropped — see TECH_SPEC §5.2
+    expect(a.classList.contains('mk-item-enter')).toBe(false)
+    expect(a.style.transition).toBe('none')
+    expect(a.style.transform).not.toContain('scale')
 
     engine.destroy()
   })
 
-  it('batches every item entering in the same relayout into one shared forced reflow, not one per item', () => {
+  it('snaps a reflow that happens before motion is primed, instead of FLIP-running the opening pack', () => {
     const container = makeContainer(500)
     const a = makeEl(0, 50)
     const b = makeEl(0, 30)
-    const c = makeEl(0, 20)
-    container.append(a, b, c)
-
-    const readSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+    container.append(a, b)
 
     const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
+    engine.setItems([{ id: 'a', el: a }])
     engine.setItems([
+      { id: 'b', el: b, order: 0 },
+      { id: 'a', el: a, order: 1 },
+    ])
+
+    expect(a.style.transform).toBe('translate(0px, 30px)')
+    expect(a.classList.contains('mk-item-moving')).toBe(false)
+    expect(a.style.transition).toBe('none')
+
+    engine.destroy()
+  })
+
+  it('fades an item in (mk-item-enter) only after the opening pack has settled', async () => {
+    const container = makeContainer(500)
+    const a = makeEl(0, 50)
+    const b = makeEl(0, 30)
+    container.append(a, b)
+
+    const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
+    engine.setItems([{ id: 'a', el: a }])
+    expect(a.classList.contains('mk-item-enter')).toBe(false)
+
+    await waitForMotionReady()
+    engine.setItems([
+      { id: 'a', el: a },
+      { id: 'b', el: b },
+    ])
+
+    expect(b.style.transform).toBe('translate(0px, 50px)')
+    expect(b.style.opacity).toBe('1')
+    expect(b.classList.contains('mk-item-enter')).toBe(true)
+    expect(b.style.transition).toContain('transform')
+
+    engine.destroy()
+  })
+
+  it('batches every item entering in the same relayout into one shared forced reflow, not one per item', async () => {
+    const container = makeContainer(500)
+    const seed = makeEl(0, 10)
+    const a = makeEl(0, 50)
+    const b = makeEl(0, 30)
+    const c = makeEl(0, 20)
+    container.append(seed, a, b, c)
+
+    const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
+    engine.setItems([{ id: 'seed', el: seed }])
+    await waitForMotionReady()
+
+    const readSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+    engine.setItems([
+      { id: 'seed', el: seed },
       { id: 'a', el: a },
       { id: 'b', el: b },
       { id: 'c', el: c },
@@ -74,7 +127,7 @@ describe('animate — default on', () => {
     engine.destroy()
   })
 
-  it('positions a fresh element for an id instantly, even if that same id was already positioned via a different (now-unmounted) element before', () => {
+  it('positions a fresh element for an id instantly, even if that same id was already positioned via a different (now-unmounted) element before', async () => {
     // This is the virtualize scroll-out/scroll-back-in case: the wrapper for
     // a given id gets unmounted while out of view and a brand-new one
     // mounted when it scrolls back — the *id* has "been positioned before",
@@ -87,6 +140,8 @@ describe('animate — default on', () => {
     const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([{ id: 'a', el: firstEl }])
     expect(firstEl.style.transform).toBe('translate(0px, 0px)')
+
+    await waitForMotionReady()
 
     engine.setItems([{ id: 'a', el: undefined }]) // 'a' scrolls out — no resolvable element
 
@@ -101,7 +156,7 @@ describe('animate — default on', () => {
     engine.destroy()
   })
 
-  it('FLIP-animates a reflow: transition + will-change + mk-item-moving get set when the position actually changes', () => {
+  it('FLIP-animates a reflow: transition + will-change + mk-item-moving get set when the position actually changes', async () => {
     const container = makeContainer(500)
     const a = makeEl(0, 50)
     const b = makeEl(0, 30)
@@ -110,6 +165,7 @@ describe('animate — default on', () => {
     const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([{ id: 'a', el: a }])
     expect(a.style.transform).toBe('translate(0px, 0px)')
+    await waitForMotionReady()
 
     // Adding b before a in pack order (via explicit `order`) pushes a down — a real reflow.
     engine.setItems([
@@ -132,17 +188,17 @@ describe('animate — default on', () => {
 
     const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([{ id: 'a', el: a }])
-    expect(a.classList.contains('mk-item-moving')).toBe(false) // first placement is "enter", not "moving"
-    a.dispatchEvent(new Event('transitionend')) // let the enter transition settle, as it would for real
+    expect(a.classList.contains('mk-item-moving')).toBe(false)
+    expect(a.style.willChange).toBe('')
 
     engine.relayout() // nothing changed since the last pass
     expect(a.classList.contains('mk-item-moving')).toBe(false)
-    expect(a.style.willChange).toBe('auto')
+    expect(a.style.willChange).toBe('')
 
     engine.destroy()
   })
 
-  it('clears will-change and mk-item-moving once the transition actually finishes', () => {
+  it('clears will-change and mk-item-moving once the transition actually finishes', async () => {
     const container = makeContainer(500)
     const a = makeEl(0, 50)
     const b = makeEl(0, 30)
@@ -150,6 +206,7 @@ describe('animate — default on', () => {
 
     const engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([{ id: 'a', el: a }])
+    await waitForMotionReady()
     engine.setItems([
       { id: 'b', el: b, order: 0 },
       { id: 'a', el: a, order: 1 },
@@ -183,7 +240,7 @@ describe('animate — default on', () => {
     engine.destroy()
   })
 
-  it('uses custom transitionDuration/transitionEasing in the transition string and as container CSS custom properties', () => {
+  it('uses custom transitionDuration/transitionEasing in the transition string and as container CSS custom properties', async () => {
     const container = makeContainer(500)
     const a = makeEl(0, 50)
     container.appendChild(a)
@@ -196,9 +253,16 @@ describe('animate — default on', () => {
       transitionEasing: 'ease-out',
     })
     engine.setItems([{ id: 'a', el: a }])
+    await waitForMotionReady()
+    const b = makeEl(0, 30)
+    container.appendChild(b)
+    engine.setItems([
+      { id: 'a', el: a },
+      { id: 'b', el: b },
+    ])
 
-    expect(a.style.transition).toContain('400ms')
-    expect(a.style.transition).toContain('ease-out')
+    expect(b.style.transition).toContain('400ms')
+    expect(b.style.transition).toContain('ease-out')
     expect(container.style.getPropertyValue('--mk-transition-duration')).toBe('400ms')
     expect(container.style.getPropertyValue('--mk-transition-easing')).toBe('ease-out')
 
