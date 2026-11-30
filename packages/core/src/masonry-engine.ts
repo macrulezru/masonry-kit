@@ -29,7 +29,7 @@ function resolveElement(item: MasonryItemDescriptor): HTMLElement | null {
 
 function findIncompleteImages(el: HTMLElement): HTMLImageElement[] {
   const images = el instanceof HTMLImageElement ? [el] : Array.from(el.querySelectorAll('img'))
-  return images.filter((img) => !img.complete)
+  return images.filter((img) => !img.complete && !img.hasAttribute('data-mk-ignore'))
 }
 
 export function createMasonryEngine(container: HTMLElement, options: MasonryOptions = {}): MasonryEngine {
@@ -51,6 +51,22 @@ export function createMasonryEngine(container: HTMLElement, options: MasonryOpti
   const transitionDuration = options.transitionDuration ?? DEFAULT_TRANSITION_DURATION
   const transitionEasing = options.transitionEasing ?? DEFAULT_TRANSITION_EASING
   const transitionValue = `transform ${transitionDuration}ms ${transitionEasing}, opacity ${transitionDuration}ms ${transitionEasing}`
+
+  // First pack (and the ResizeObserver pass right after CSS-columns → absolute)
+  // must snap. Otherwise the whole grid FLIP-runs from the fallback layout /
+  // estimated sizes into the measured one. Motion starts after two frames.
+  let motionReady = false
+  let motionArmed = false
+  let destroyed = false
+  function armMotion() {
+    if (!animate || motionArmed || destroyed) return
+    motionArmed = true
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!destroyed) motionReady = true
+      })
+    })
+  }
 
   container.style.position = 'relative'
 
@@ -145,24 +161,30 @@ export function createMasonryEngine(container: HTMLElement, options: MasonryOpti
   function applyPosition(el: HTMLElement, x: number, y: number): boolean {
     const transform = `translate(${x}px, ${y}px)`
     const isFirstPosition = el.style.transform === ''
+    const motion = animate && motionReady
 
     if (isFirstPosition) {
-      if (!animate) {
-        el.style.transform = transform
+      el.style.transform = transform
+      if (!motion) {
+        if (animate) {
+          el.style.transition = 'none'
+          el.style.opacity = '1'
+        }
         return false
       }
       el.style.transition = 'none'
-      el.style.transform = transform
       el.style.opacity = '0'
       el.classList.add('mk-item-enter')
       return true
     }
 
     if (el.style.transform === transform) return false
-    if (animate) {
+    if (motion) {
       el.style.transition = transitionValue
       el.classList.add('mk-item-moving')
       clearAnimationState(el)
+    } else if (animate) {
+      el.style.transition = 'none'
     }
     el.style.transform = transform
     return false
@@ -312,6 +334,7 @@ export function createMasonryEngine(container: HTMLElement, options: MasonryOpti
 
     lastLayout = layout
     lastVisibleIds = visibleIds
+    armMotion()
     emit('layout', { items: layout, visibleIds })
   }
 
@@ -376,6 +399,7 @@ export function createMasonryEngine(container: HTMLElement, options: MasonryOpti
       return () => set.delete(handler as (payload: unknown) => void)
     },
     destroy() {
+      destroyed = true
       watcher.destroy()
       scrollTarget?.removeEventListener('scroll', onScroll)
       horizontalSpacer?.remove()

@@ -22,6 +22,8 @@ export interface MasonryOptions {
   virtualize?: boolean | { overscan?: number }
   scrollContainer?: HTMLElement | 'self' | 'window'
   estimateSize?: (item: MasonryItemDescriptor) => number
+  /** FLIP reflow and enter/leave fades. Default true. The opening pack (and the
+   *  measure pass right after) always snaps so the grid does not run into place. */
   animate?: boolean
   transitionDuration?: number
   transitionEasing?: string

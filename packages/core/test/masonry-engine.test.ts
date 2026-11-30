@@ -156,6 +156,18 @@ describe('createMasonryEngine — unloaded images', () => {
     expect(layout[0].height).toBeCloseTo(250)
   })
 
+  it('measures an item that only has a data-mk-ignore image, even while that image is still loading', () => {
+    const { wrapper, img } = makeImgWrapper()
+    img.setAttribute('data-mk-ignore', '')
+    stubRect(wrapper, 0, 180)
+    container.append(wrapper)
+
+    engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
+    engine.setItems([{ id: 'a', el: wrapper }])
+
+    expect(engine.getLayout()).toEqual([{ id: 'a', x: 0, y: 0, width: 500, height: 180 }])
+  })
+
   it('relayouts once the image fires load, picking up the real measurement', () => {
     const { wrapper, img } = makeImgWrapper()
     container.append(wrapper)
