@@ -119,18 +119,19 @@ describe('virtualize — size estimation chain', () => {
     warnSpy.mockRestore()
   })
 
-  it('does not fall through to estimatedSize/estimateSize() when virtualize is off — aspectRatio still applies, everything else excludes the item', () => {
+  it('still uses estimatedSize and aspectRatio when virtualize is off, so every item keeps a reserved slot', () => {
     const container = makeEl(500, 0)
     document.body.appendChild(container)
     engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([
       { id: 'a', aspectRatio: 2 },
-      { id: 'b', estimatedSize: 999 }, // ignored: virtualize is off
+      { id: 'b', estimatedSize: 999 },
     ])
 
     const layout = engine.getLayout()
-    expect(layout.map((i) => i.id)).toEqual(['a'])
+    expect(layout.map((i) => i.id)).toEqual(['a', 'b'])
     expect(layout[0]!.height).toBe(250)
+    expect(layout[1]!.height).toBe(999)
   })
 })
 

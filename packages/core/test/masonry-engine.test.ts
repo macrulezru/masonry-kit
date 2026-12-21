@@ -59,7 +59,7 @@ describe('createMasonryEngine — vertical', () => {
     expect(engine.getLayout()).toEqual([{ id: 'a', x: 0, y: 0, width: 500, height: 50 }])
   })
 
-  it('uses aspectRatio to estimate size before a real measurement, and excludes items with neither', () => {
+  it('uses aspectRatio to estimate size before a real measurement, and reserves a fallback slot when neither is set', () => {
     const withRatio = document.createElement('div') // un-stubbed: getBoundingClientRect reports all-zero, like an unmeasured element
     const withNothing = document.createElement('div')
     container.append(withRatio, withNothing)
@@ -71,8 +71,9 @@ describe('createMasonryEngine — vertical', () => {
     ])
 
     const layout = engine.getLayout()
-    expect(layout.map((i) => i.id)).toEqual(['withRatio'])
+    expect(layout.map((i) => i.id)).toEqual(['withRatio', 'withNothing'])
     expect(layout[0].height).toBeCloseTo(250) // crossSize 500 / aspectRatio 2
+    expect(layout[1].height).toBe(500) // reserved square fallback so the item keeps a slot
   })
 
   it('places a colSpan item across multiple lanes and clamps a span wider than the lane count', () => {
@@ -134,14 +135,14 @@ describe('createMasonryEngine — unloaded images', () => {
     return { wrapper, img }
   }
 
-  it('excludes an item whose image has not loaded and has no aspectRatio hint', () => {
+  it('reserves a fallback slot for an item whose image has not loaded and has no aspectRatio hint', () => {
     const { wrapper } = makeImgWrapper()
     container.append(wrapper)
 
     engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([{ id: 'a', el: wrapper }])
 
-    expect(engine.getLayout()).toEqual([])
+    expect(engine.getLayout()).toEqual([{ id: 'a', x: 0, y: 0, width: 500, height: 500 }])
   })
 
   it('still uses aspectRatio while the image is loading', () => {
@@ -168,17 +169,18 @@ describe('createMasonryEngine — unloaded images', () => {
     expect(engine.getLayout()).toEqual([{ id: 'a', x: 0, y: 0, width: 500, height: 180 }])
   })
 
-  it('relayouts once the image fires load, picking up the real measurement', () => {
+  it('relayouts once the image fires load, picking up the real measurement', async () => {
     const { wrapper, img } = makeImgWrapper()
     container.append(wrapper)
 
     engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
     engine.setItems([{ id: 'a', el: wrapper }])
-    expect(engine.getLayout()).toEqual([])
+    expect(engine.getLayout()).toEqual([{ id: 'a', x: 0, y: 0, width: 500, height: 500 }])
 
     Object.defineProperty(img, 'complete', { value: true, configurable: true })
     stubRect(wrapper, 0, 120)
     img.dispatchEvent(new Event('load'))
+    await new Promise((resolve) => requestAnimationFrame(resolve))
 
     const layout = engine.getLayout()
     expect(layout).toEqual([{ id: 'a', x: 0, y: 0, width: 500, height: 120 }])

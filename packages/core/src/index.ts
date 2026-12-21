@@ -2,6 +2,15 @@ export { createMasonryEngine } from './masonry-engine'
 export type { MasonryEngine } from './masonry-engine'
 export { resolveSsrColumns } from './lanes'
 export { optionsEqual } from './options-equal'
+export { computeEstimatedLayout } from './estimate-layout'
+export { findVisualNeighbor } from './neighbors'
+export type { NeighborDirection } from './neighbors'
+export {
+  isVirtualizeActive,
+  initialVirtualizeCount,
+  resolveVirtualizeOverscan,
+  DEFAULT_AUTO_VIRTUALIZE_THRESHOLD,
+} from './virtualize'
 
 export type {
   MasonryItemDescriptor,

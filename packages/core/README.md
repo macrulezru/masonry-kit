@@ -82,6 +82,7 @@ engine.destroy() // stops the ResizeObserver, removes listeners
 | `updateItem(id, patch)`   | Patches one item's descriptor fields (`colSpan`, `order`, ...) in place                       |
 | `addItem(item, index?)`   | Inserts a single item, optionally at a specific position in the pack order                    |
 | `removeItem(id)`          | Removes one item, applying its leave fade-out first                                           |
+| `updateOptions(next)`     | Applies new layout options on the live engine, without tearing it down                        |
 | `relayout()`              | Forces an immediate recompute, bypassing the rAF batching                                     |
 | `getLayout()`             | The current resolved boxes — for building your own overlay/debug view                         |
 | `getVisibleIds()`         | Ids that should have a real element right now (every packed id when `virtualize` is off)      |

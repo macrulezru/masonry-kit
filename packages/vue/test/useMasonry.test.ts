@@ -6,7 +6,10 @@ const { createMasonryEngine, engineMock } = vi.hoisted(() => {
   const engineMock = { setItems: vi.fn(), on: vi.fn(() => () => {}), destroy: vi.fn() }
   return { createMasonryEngine: vi.fn(() => engineMock), engineMock }
 })
-vi.mock('@macrulez/masonry-kit-core', () => ({ createMasonryEngine }))
+vi.mock('@macrulez/masonry-kit-core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@macrulez/masonry-kit-core')>()
+  return { ...actual, createMasonryEngine }
+})
 
 const { useMasonry } = await import('../src/useMasonry')
 

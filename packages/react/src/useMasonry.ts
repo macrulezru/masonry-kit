@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   createMasonryEngine,
+  optionsEqual,
   type MasonryEngine,
   type MasonryItemDescriptor,
   type MasonryOptions,
@@ -20,26 +21,39 @@ export interface UseMasonryReturn {
   engine: MasonryEngine | null
 }
 
+function splitOptions(options: UseMasonryOptions): { engineOptions: MasonryOptions; items: UseMasonryItem[] | undefined } {
+  const { items, ...engineOptions } = options
+  return { engineOptions, items }
+}
+
 export function useMasonry(container: HTMLElement | null, options: UseMasonryOptions = {}): UseMasonryReturn {
   const [engine, setEngine] = useState<MasonryEngine | null>(null)
+  const { engineOptions, items } = splitOptions(options)
+  const stableOptionsRef = useRef(engineOptions)
+  if (!optionsEqual(stableOptionsRef.current, engineOptions)) stableOptionsRef.current = engineOptions
+  const stableOptions = stableOptionsRef.current
 
   useIsomorphicLayoutEffect(() => {
     if (!container || typeof window === 'undefined') return
-    const created = createMasonryEngine(container, options)
+    const created = createMasonryEngine(container, stableOptions)
     setEngine(created)
     return () => {
       created.destroy()
       setEngine(null)
     }
-  }, [container, options])
+  }, [container])
 
   useIsomorphicLayoutEffect(() => {
-    if (!engine || !options.items) return
-    const descriptors: MasonryItemDescriptor[] = options.items.filter(
+    engine?.updateOptions?.(stableOptions)
+  }, [engine, stableOptions])
+
+  useIsomorphicLayoutEffect(() => {
+    if (!engine || !items) return
+    const descriptors: MasonryItemDescriptor[] = items.filter(
       (item): item is UseMasonryItem & { el: HTMLElement } => Boolean(item.el),
     )
     engine.setItems(descriptors)
-  }, [engine, options.items])
+  }, [engine, items])
 
   return { engine }
 }
