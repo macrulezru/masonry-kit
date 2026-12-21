@@ -11,13 +11,18 @@ import {
   type VNodeRef,
 } from 'vue'
 import {
+  computeEstimatedLayout,
   createMasonryEngine,
+  findVisualNeighbor,
+  initialVirtualizeCount,
+  isVirtualizeActive,
   optionsEqual,
   resolveSsrColumns,
   type MasonryEngine,
   type MasonryItemDescriptor,
   type MasonryItemLayout,
   type MasonryOptions,
+  type NeighborDirection,
 } from '@macrulez/masonry-kit-core'
 import { masonryDefaults } from './config'
 import { getItemId } from './itemId'
@@ -46,6 +51,14 @@ const visuallyHidden = {
   border: '0',
 } as const
 
+function mergedOptions(options: MasonryOptions): MasonryOptions {
+  return {
+    ...masonryDefaults,
+    ...options,
+    virtualize: options.virtualize ?? masonryDefaults.virtualize ?? 'auto',
+  }
+}
+
 export const MasonryGrid = defineComponent({
   name: 'MasonryGrid',
   props: {
@@ -62,18 +75,37 @@ export const MasonryGrid = defineComponent({
     let engine: MasonryEngine | null = null
     let unsubscribe: (() => void) | null = null
     let stopWatchItems: (() => void) | null = null
+    let stopWatchItemFields: (() => void) | null = null
     let stopWatchOptions: (() => void) | null = null
     let syncScheduled = false
+    const leaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-    const visibleIds = shallowRef<Set<string> | null>(props.options.virtualize ? new Set() : null)
+    const resolved = () => mergedOptions(props.options)
+    const virtualizeActive = () => isVirtualizeActive(resolved().virtualize, props.items.length)
+
+    function initialVisibleSet(): Set<string> | null {
+      if (!virtualizeActive()) return null
+      const count = initialVirtualizeCount(props.items.length, resolvedSsrColumns())
+      return new Set(props.items.slice(0, count).map((item) => getItemId(item)))
+    }
+
+    const visibleIds = shallowRef<Set<string> | null>(initialVisibleSet())
     const hasLaidOut = ref(false)
     const leaving = shallowRef<Map<string, MasonryGridItem>>(new Map())
+    const focusedId = ref<string | null>(null)
     const itemCache = new Map<string, MasonryGridItem>()
     let previousIds = new Set<string>()
+    let lastLayout: MasonryItemLayout[] = []
 
     const renderedItems = computed(() => {
+      const visible = visibleIds.value
       const base =
-        visibleIds.value === null ? props.items : props.items.filter((item) => visibleIds.value!.has(getItemId(item)))
+        visible === null
+          ? props.items
+          : props.items.filter((item) => {
+              const id = getItemId(item)
+              return visible.has(id) || focusedId.value === id
+            })
       if (leaving.value.size === 0) return base
       const baseIds = new Set(base.map((item) => getItemId(item)))
       const ghosts = [...leaving.value.values()].filter((item) => !baseIds.has(getItemId(item)))
@@ -87,24 +119,40 @@ export const MasonryGrid = defineComponent({
     }
 
     function resolvedAnimate(): boolean {
-      return props.options.animate ?? masonryDefaults.animate ?? true
+      return resolved().animate ?? true
     }
     function resolvedTransitionDuration(): number {
-      return props.options.transitionDuration ?? masonryDefaults.transitionDuration ?? 250
+      return resolved().transitionDuration ?? 250
     }
 
     function resolvedGap(): { main: number; cross: number } {
-      const gap = props.options.gap ?? masonryDefaults.gap
+      const gap = resolved().gap
       if (typeof gap === 'number') return { main: gap, cross: gap }
       return { main: gap?.main ?? 16, cross: gap?.cross ?? 16 }
     }
 
     function resolvedSsrColumns(): number {
-      const horizontal = (props.options.direction ?? masonryDefaults.direction) === 'horizontal'
-      const laneSpec = horizontal
-        ? (props.options.rows ?? masonryDefaults.rows)
-        : (props.options.columns ?? masonryDefaults.columns)
-      return resolveSsrColumns(laneSpec, props.options.ssrColumns ?? masonryDefaults.ssrColumns)
+      const options = resolved()
+      const horizontal = options.direction === 'horizontal'
+      const laneSpec = horizontal ? options.rows : options.columns
+      return resolveSsrColumns(laneSpec, options.ssrColumns)
+    }
+
+    function estimatedLayout(): MasonryItemLayout[] | null {
+      const options = resolved()
+      if (!options.ssrCrossSize || hasLaidOut.value) return null
+      return computeEstimatedLayout(
+        props.items.map((item) => ({
+          id: getItemId(item),
+          colSpan: item.colSpan,
+          rowSpan: item.rowSpan,
+          aspectRatio: item.aspectRatio,
+          estimatedSize: item.estimatedSize,
+          order: item.order,
+        })),
+        options,
+        options.ssrCrossSize,
+      ).items
     }
 
     function trackLeavingItems(nextItems: MasonryGridItem[]) {
@@ -121,12 +169,14 @@ export const MasonryGrid = defineComponent({
         additions ??= new Map(leaving.value)
         additions.set(id, cached)
 
-        setTimeout(() => {
+        const timer = setTimeout(() => {
+          leaveTimers.delete(id)
           const next = new Map(leaving.value)
           next.delete(id)
           leaving.value = next
           itemCache.delete(id)
         }, resolvedTransitionDuration())
+        leaveTimers.set(id, timer)
       }
       if (additions) leaving.value = additions
 
@@ -170,30 +220,35 @@ export const MasonryGrid = defineComponent({
           itemEls.delete(id)
           itemRefCallbacks.delete(id)
         }
-        scheduleSyncItems()
+        if (engine) scheduleSyncItems()
       }
       itemRefCallbacks.set(id, callback)
       return callback
     }
 
+    function bindEngine(nextEngine: MasonryEngine) {
+      unsubscribe = nextEngine.on('layout', (payload: { items: MasonryItemLayout[]; visibleIds: string[] }) => {
+        hasLaidOut.value = true
+        lastLayout = payload.items
+        emit('layout', payload.items)
+        if (virtualizeActive()) {
+          const next = new Set(payload.visibleIds)
+          if (focusedId.value) next.add(focusedId.value)
+          if (!visibleIds.value || !sameIds(visibleIds.value, next)) visibleIds.value = next
+        } else if (visibleIds.value !== null) {
+          visibleIds.value = null
+        }
+      })
+    }
+
     function createEngine() {
       if (!container.value) return
-      visibleIds.value = props.options.virtualize ? new Set() : null
+      visibleIds.value = initialVisibleSet()
       previousIds = new Set(props.items.map((item) => getItemId(item)))
       itemCache.clear()
       for (const item of props.items) itemCache.set(getItemId(item), item)
-      engine = createMasonryEngine(container.value, {
-        ...masonryDefaults,
-        ...props.options,
-      })
-      unsubscribe = engine.on('layout', (payload: { items: MasonryItemLayout[]; visibleIds: string[] }) => {
-        hasLaidOut.value = true
-        emit('layout', payload.items)
-        if (props.options.virtualize) {
-          const next = new Set(payload.visibleIds)
-          if (!visibleIds.value || !sameIds(visibleIds.value, next)) visibleIds.value = next
-        }
-      })
+      engine = createMasonryEngine(container.value, resolved())
+      bindEngine(engine)
       syncItemsNow()
     }
 
@@ -220,6 +275,33 @@ export const MasonryGrid = defineComponent({
       const [moved] = next.splice(fromIndex, 1)
       next.splice(Math.max(0, Math.min(toIndex, next.length)), 0, moved!)
       return next
+    }
+
+    function neighborDirection(key: string): NeighborDirection | null {
+      if (key === 'ArrowDown') return 'down'
+      if (key === 'ArrowUp') return 'up'
+      if (key === 'ArrowRight') return 'right'
+      if (key === 'ArrowLeft') return 'left'
+      return null
+    }
+
+    function resolveMoveIndex(id: string, key: string): number | null {
+      const direction = neighborDirection(key)
+      if (!direction) return null
+      const layout = engine?.getLayout() ?? lastLayout
+      const neighborId = layout.length > 0 ? findVisualNeighbor(layout, id, direction) : null
+      if (neighborId) {
+        const index = props.items.findIndex((item) => getItemId(item) === neighborId)
+        return index === -1 ? null : index
+      }
+      const horizontal = resolved().direction === 'horizontal'
+      const forwardKey = horizontal ? 'ArrowRight' : 'ArrowDown'
+      const backwardKey = horizontal ? 'ArrowLeft' : 'ArrowUp'
+      if (key !== forwardKey && key !== backwardKey) return null
+      const currentIndex = props.items.findIndex((candidate) => getItemId(candidate) === id)
+      const nextIndex = currentIndex + (key === forwardKey ? 1 : -1)
+      if (nextIndex < 0 || nextIndex >= props.items.length) return null
+      return nextIndex
     }
 
     function onItemKeydown(event: KeyboardEvent, item: MasonryGridItem) {
@@ -254,37 +336,68 @@ export const MasonryGrid = defineComponent({
         return
       }
 
-      const horizontal = props.options.direction === 'horizontal'
-      const forwardKey = horizontal ? 'ArrowRight' : 'ArrowDown'
-      const backwardKey = horizontal ? 'ArrowLeft' : 'ArrowUp'
-      if (event.key !== forwardKey && event.key !== backwardKey) return
+      const nextIndex = resolveMoveIndex(id, event.key)
+      if (nextIndex === null) return
       event.preventDefault()
-
-      const currentIndex = props.items.findIndex((candidate) => getItemId(candidate) === id)
-      const step = event.key === forwardKey ? 1 : -1
-      const nextIndex = currentIndex + step
-      if (nextIndex < 0 || nextIndex >= props.items.length) return
-
       const reordered = moveItem(props.items, id, nextIndex)
       emit('reorder', reordered)
       announce(`Moved to ${labelFor(id, reordered)}.`)
     }
 
+    function onFocusIn(event: FocusEvent) {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return
+      const item = target.closest('.mk-item')
+      if (!(item instanceof HTMLElement) || !container.value?.contains(item)) return
+      for (const [id, el] of itemEls) {
+        if (el === item) {
+          focusedId.value = id
+          return
+        }
+      }
+    }
+
+    function onFocusOut(event: FocusEvent) {
+      const next = event.relatedTarget
+      if (next instanceof Node && container.value?.contains(next)) return
+      focusedId.value = null
+    }
+
     onMounted(() => {
       if (!container.value || typeof window === 'undefined') return
       createEngine()
+      container.value.addEventListener('focusin', onFocusIn)
+      container.value.addEventListener('focusout', onFocusOut)
       stopWatchItems = watch(
         () => props.items,
         (next) => {
           trackLeavingItems(next)
+          if (!virtualizeActive()) visibleIds.value = null
+          else if (visibleIds.value === null) visibleIds.value = initialVisibleSet()
           syncItemsNow()
         },
-        { deep: true },
+      )
+      stopWatchItemFields = watch(
+        () =>
+          props.items
+            .map(
+              (item) =>
+                `${getItemId(item)}:${item.colSpan ?? ''}:${item.rowSpan ?? ''}:${item.aspectRatio ?? ''}:${item.estimatedSize ?? ''}:${item.order ?? ''}`,
+            )
+            .join('|'),
+        () => syncItemsNow(),
       )
       stopWatchOptions = watch(
         () => props.options,
         (next, prev) => {
-          if (optionsEqual(next, prev)) return
+          if (optionsEqual(mergedOptions(next), mergedOptions(prev))) return
+          if (engine?.updateOptions) {
+            engine.updateOptions(mergedOptions(next))
+            if (!virtualizeActive()) visibleIds.value = null
+            else if (visibleIds.value === null) visibleIds.value = initialVisibleSet()
+            syncItemsNow()
+            return
+          }
           unsubscribe?.()
           engine?.destroy()
           createEngine()
@@ -295,27 +408,45 @@ export const MasonryGrid = defineComponent({
 
     onBeforeUnmount(() => {
       stopWatchItems?.()
+      stopWatchItemFields?.()
       stopWatchOptions?.()
       unsubscribe?.()
       engine?.destroy()
+      container.value?.removeEventListener('focusin', onFocusIn)
+      container.value?.removeEventListener('focusout', onFocusOut)
+      for (const timer of leaveTimers.values()) clearTimeout(timer)
+      leaveTimers.clear()
     })
 
-    return () =>
-      h(
+    return () => {
+      const estimate = estimatedLayout()
+      const estimateById = estimate ? new Map(estimate.map((rect) => [rect.id, rect])) : null
+      const ssrColumns = resolvedSsrColumns()
+      const gap = resolvedGap()
+      const containerStyle = hasLaidOut.value
+        ? {}
+        : estimate
+          ? {
+              position: 'relative',
+              height: `${Math.max(0, ...estimate.map((rect) => rect.y + rect.height))}px`,
+            }
+          : { columns: ssrColumns, columnGap: `${gap.cross}px` }
+
+      return h(
         'div',
         {
           ref: container,
           class: 'mk-grid',
-          style: hasLaidOut.value ? {} : { columns: resolvedSsrColumns(), columnGap: `${resolvedGap().cross}px` },
+          style: containerStyle,
         },
         [
           ...renderedItems.value.map((item) => {
             const id = getItemId(item)
             const isLeaving = leaving.value.has(id)
+            const estimated = estimateById?.get(id)
             const sortableAttrs = props.sortable
               ? {
                   tabindex: 0,
-                  role: 'button',
                   'aria-roledescription': 'Reorderable item',
                   'aria-describedby': instructionsId,
                   'aria-pressed': activeDragId.value === id ? 'true' : 'false',
@@ -328,7 +459,18 @@ export const MasonryGrid = defineComponent({
                 key: id,
                 class: 'mk-item',
                 style: {
-                  ...(hasLaidOut.value ? {} : { breakInside: 'avoid', marginBottom: `${resolvedGap().main}px` }),
+                  ...(hasLaidOut.value
+                    ? {}
+                    : estimated
+                      ? {
+                          position: 'absolute',
+                          top: '0',
+                          left: '0',
+                          width: `${estimated.width}px`,
+                          height: `${estimated.height}px`,
+                          transform: `translate(${estimated.x}px, ${estimated.y}px)`,
+                        }
+                      : { breakInside: 'avoid', marginBottom: `${gap.main}px` }),
                   ...(isLeaving ? { pointerEvents: 'none' } : {}),
                 },
                 ref: getItemRefCallback(id),
@@ -353,5 +495,6 @@ export const MasonryGrid = defineComponent({
             : null,
         ],
       )
+    }
   },
 })

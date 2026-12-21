@@ -12,6 +12,8 @@ export type MasonryDefaults = Pick<
   | 'transitionDuration'
   | 'transitionEasing'
   | 'ssrColumns'
+  | 'ssrCrossSize'
+  | 'virtualize'
 >
 
 export const masonryDefaults: MasonryDefaults = {}

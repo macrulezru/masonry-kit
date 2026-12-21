@@ -13,6 +13,8 @@ export interface ModuleOptions {
   transitionDuration?: number
   transitionEasing?: string
   ssrColumns?: number
+  ssrCrossSize?: number
+  virtualize?: boolean | 'auto' | { overscan?: number; threshold?: number }
 }
 
 const masonryKitModule: NuxtModule<ModuleOptions> = defineNuxtModule<ModuleOptions>({

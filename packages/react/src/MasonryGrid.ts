@@ -7,17 +7,23 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
 import {
+  computeEstimatedLayout,
   createMasonryEngine,
+  findVisualNeighbor,
+  initialVirtualizeCount,
+  isVirtualizeActive,
   optionsEqual,
   resolveSsrColumns,
   type MasonryEngine,
   type MasonryItemDescriptor,
   type MasonryItemLayout,
   type MasonryOptions,
+  type NeighborDirection,
 } from '@macrulez/masonry-kit-core'
 import { getItemId } from './itemId'
 
@@ -42,9 +48,14 @@ export interface MasonryGridProps {
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
+function withVirtualizeDefault(options: MasonryOptions): MasonryOptions {
+  return { ...options, virtualize: options.virtualize ?? 'auto' }
+}
+
 function useStableOptions(options: MasonryOptions): MasonryOptions {
-  const ref = useRef(options)
-  if (!optionsEqual(ref.current, options)) ref.current = options
+  const resolved = withVirtualizeDefault(options)
+  const ref = useRef(resolved)
+  if (!optionsEqual(ref.current, resolved)) ref.current = resolved
   return ref.current
 }
 
@@ -85,6 +96,12 @@ function resolvedSsrColumns(options: MasonryOptions): number {
   return resolveSsrColumns(laneSpec, options.ssrColumns)
 }
 
+function initialVisibleSet(items: MasonryGridItem[], options: MasonryOptions): Set<string> | null {
+  if (!isVirtualizeActive(options.virtualize, items.length)) return null
+  const count = initialVirtualizeCount(items.length, resolvedSsrColumns(options))
+  return new Set(items.slice(0, count).map((item) => getItemId(item)))
+}
+
 function moveItem(items: MasonryGridItem[], id: string, toIndex: number): MasonryGridItem[] {
   const fromIndex = items.findIndex((item) => getItemId(item) === id)
   if (fromIndex === -1) return items
@@ -99,23 +116,32 @@ function labelFor(id: string, items: MasonryGridItem[]): string {
   return `item ${position} of ${items.length}`
 }
 
+function neighborDirection(key: string): NeighborDirection | null {
+  if (key === 'ArrowDown') return 'down'
+  if (key === 'ArrowUp') return 'up'
+  if (key === 'ArrowRight') return 'right'
+  if (key === 'ArrowLeft') return 'left'
+  return null
+}
+
 export function MasonryGrid(props: MasonryGridProps) {
   const { items, options: optionsProp = {}, sortable = false, onLayout, onReorder, children } = props
   const options = useStableOptions(optionsProp)
   const instanceId = useId()
   const instructionsId = `${instanceId}-instructions`
   const liveRegionId = `${instanceId}-live`
-
   const [containerNode, setContainerNode] = useState<HTMLElement | null>(null)
   const containerNodeRef = useRef<HTMLElement | null>(null)
   containerNodeRef.current = containerNode
 
   const itemEls = useRef(new Map<string, HTMLElement>())
   const engineRef = useRef<MasonryEngine | null>(null)
+  const lastLayoutRef = useRef<MasonryItemLayout[]>([])
 
   const [hasLaidOut, setHasLaidOut] = useState(false)
-  const [visibleIds, setVisibleIds] = useState<Set<string> | null>(() => (options.virtualize ? new Set() : null))
+  const [visibleIds, setVisibleIds] = useState<Set<string> | null>(() => initialVisibleSet(items, options))
   const [leaving, setLeaving] = useState<Map<string, MasonryGridItem>>(new Map())
+  const [focusedId, setFocusedId] = useState<string | null>(null)
   const itemCache = useRef(new Map<string, MasonryGridItem>())
   const previousIds = useRef(new Set<string>())
 
@@ -127,14 +153,22 @@ export function MasonryGrid(props: MasonryGridProps) {
   onReorderRef.current = onReorder
   const onLayoutRef = useRef(onLayout)
   onLayoutRef.current = onLayout
+  const focusedIdRef = useRef(focusedId)
+  focusedIdRef.current = focusedId
 
   const renderedItems = useMemo(() => {
-    const base = visibleIds === null ? items : items.filter((item) => visibleIds.has(getItemId(item)))
+    const base =
+      visibleIds === null
+        ? items
+        : items.filter((item) => {
+            const id = getItemId(item)
+            return visibleIds.has(id) || focusedId === id
+          })
     if (leaving.size === 0) return base
     const baseIds = new Set(base.map((item) => getItemId(item)))
     const ghosts = [...leaving.values()].filter((item) => !baseIds.has(getItemId(item)))
     return ghosts.length === 0 ? base : [...base, ...ghosts]
-  }, [items, visibleIds, leaving])
+  }, [items, visibleIds, leaving, focusedId])
 
   function syncItemsNow() {
     const engine = engineRef.current
@@ -175,12 +209,14 @@ export function MasonryGrid(props: MasonryGridProps) {
   }
 
   const scheduledLeaveIds = useRef(new Set<string>())
+  const leaveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   useEffect(() => {
     for (const id of leaving.keys()) {
       if (scheduledLeaveIds.current.has(id)) continue
       scheduledLeaveIds.current.add(id)
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         scheduledLeaveIds.current.delete(id)
+        leaveTimers.current.delete(id)
         setLeaving((prev) => {
           const next = new Map(prev)
           next.delete(id)
@@ -188,18 +224,21 @@ export function MasonryGrid(props: MasonryGridProps) {
         })
         itemCache.current.delete(id)
       }, resolvedTransitionDuration(optionsRef.current))
+      leaveTimers.current.set(id, timer)
     }
     for (const id of scheduledLeaveIds.current) {
       if (!leaving.has(id)) scheduledLeaveIds.current.delete(id)
     }
   }, [leaving])
 
+  useEffect(() => {
+    return () => {
+      for (const timer of leaveTimers.current.values()) clearTimeout(timer)
+    }
+  }, [])
+
   useIsomorphicLayoutEffect(() => {
     if (!containerNode) return
-    setVisibleIds((prev) => {
-      if (options.virtualize) return prev && prev.size === 0 ? prev : new Set()
-      return prev === null ? prev : null
-    })
     previousIds.current = new Set(itemsRef.current.map((item) => getItemId(item)))
     itemCache.current.clear()
     for (const item of itemsRef.current) itemCache.current.set(getItemId(item), item)
@@ -208,19 +247,54 @@ export function MasonryGrid(props: MasonryGridProps) {
     engineRef.current = engine
     const unsubscribe = engine.on('layout', (payload: { items: MasonryItemLayout[]; visibleIds: string[] }) => {
       setHasLaidOut(true)
+      lastLayoutRef.current = payload.items
       onLayoutRef.current?.(payload.items)
-      if (options.virtualize) {
+      if (isVirtualizeActive(optionsRef.current.virtualize, itemsRef.current.length)) {
         const next = new Set(payload.visibleIds)
+        if (focusedIdRef.current) next.add(focusedIdRef.current)
         setVisibleIds((prev) => (prev && sameIds(prev, next) ? prev : next))
+      } else {
+        setVisibleIds((prev) => (prev === null ? prev : null))
       }
     })
 
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return
+      const item = target.closest('.mk-item')
+      if (!(item instanceof HTMLElement) || !containerNode.contains(item)) return
+      for (const [id, el] of itemEls.current) {
+        if (el === item) {
+          setFocusedId(id)
+          return
+        }
+      }
+    }
+    const onFocusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget
+      if (next instanceof Node && containerNode.contains(next)) return
+      setFocusedId(null)
+    }
+    containerNode.addEventListener('focusin', onFocusIn)
+    containerNode.addEventListener('focusout', onFocusOut)
+
     return () => {
       unsubscribe()
+      containerNode.removeEventListener('focusin', onFocusIn)
+      containerNode.removeEventListener('focusout', onFocusOut)
       engine.destroy()
       engineRef.current = null
     }
-  }, [containerNode, options])
+  }, [containerNode])
+
+  useIsomorphicLayoutEffect(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    engine.updateOptions?.(options)
+    if (!isVirtualizeActive(options.virtualize, itemsRef.current.length)) {
+      setVisibleIds((prev) => (prev === null ? prev : null))
+    }
+  }, [options])
 
   useIsomorphicLayoutEffect(() => {
     syncItemsNow()
@@ -232,6 +306,25 @@ export function MasonryGrid(props: MasonryGridProps) {
 
   function announce(message: string) {
     setLiveMessage(message)
+  }
+
+  function resolveMoveIndex(id: string, key: string): number | null {
+    const direction = neighborDirection(key)
+    if (!direction) return null
+    const layout = engineRef.current?.getLayout() ?? lastLayoutRef.current
+    const neighborId = layout.length > 0 ? findVisualNeighbor(layout, id, direction) : null
+    if (neighborId) {
+      const index = items.findIndex((item) => getItemId(item) === neighborId)
+      return index === -1 ? null : index
+    }
+    const horizontal = options.direction === 'horizontal'
+    const forwardKey = horizontal ? 'ArrowRight' : 'ArrowDown'
+    const backwardKey = horizontal ? 'ArrowLeft' : 'ArrowUp'
+    if (key !== forwardKey && key !== backwardKey) return null
+    const currentIndex = items.findIndex((candidate) => getItemId(candidate) === id)
+    const nextIndex = currentIndex + (key === forwardKey ? 1 : -1)
+    if (nextIndex < 0 || nextIndex >= items.length) return null
+    return nextIndex
   }
 
   function onItemKeydown(event: ReactKeyboardEvent, item: MasonryGridItem) {
@@ -266,29 +359,52 @@ export function MasonryGrid(props: MasonryGridProps) {
       return
     }
 
-    const horizontal = options.direction === 'horizontal'
-    const forwardKey = horizontal ? 'ArrowRight' : 'ArrowDown'
-    const backwardKey = horizontal ? 'ArrowLeft' : 'ArrowUp'
-    if (event.key !== forwardKey && event.key !== backwardKey) return
+    const nextIndex = resolveMoveIndex(id, event.key)
+    if (nextIndex === null) return
     event.preventDefault()
-
-    const currentIndex = items.findIndex((candidate) => getItemId(candidate) === id)
-    const step = event.key === forwardKey ? 1 : -1
-    const nextIndex = currentIndex + step
-    if (nextIndex < 0 || nextIndex >= items.length) return
-
     const reordered = moveItem(items, id, nextIndex)
     onReorderRef.current?.(reordered)
     announce(`Moved to ${labelFor(id, reordered)}.`)
   }
 
+  function onContainerFocusIn(event: ReactFocusEvent<HTMLDivElement>) {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    const item = target.closest('.mk-item')
+    if (!(item instanceof HTMLElement)) return
+    for (const [id, el] of itemEls.current) {
+      if (el === item) {
+        setFocusedId(id)
+        return
+      }
+    }
+  }
+
+  const estimate =
+    !hasLaidOut && options.ssrCrossSize
+      ? computeEstimatedLayout(
+          items.map((item) => ({
+            id: getItemId(item),
+            colSpan: item.colSpan,
+            rowSpan: item.rowSpan,
+            aspectRatio: item.aspectRatio,
+            estimatedSize: item.estimatedSize,
+            order: item.order,
+          })),
+          options,
+          options.ssrCrossSize,
+        )
+      : null
+  const estimateById = estimate ? new Map(estimate.items.map((rect) => [rect.id, rect])) : null
+  const gap = resolvedGap(options)
+
   const itemChildren = renderedItems.map((item) => {
     const id = getItemId(item)
     const isLeaving = leaving.has(id)
+    const estimated = estimateById?.get(id)
     const sortableAttrs = sortable
       ? {
           tabIndex: 0,
-          role: 'button',
           'aria-roledescription': 'Reorderable item',
           'aria-describedby': instructionsId,
           'aria-pressed': activeDragId === id ? 'true' : 'false',
@@ -301,7 +417,18 @@ export function MasonryGrid(props: MasonryGridProps) {
         key: id,
         className: 'mk-item',
         style: {
-          ...(hasLaidOut ? {} : { breakInside: 'avoid', marginBottom: `${resolvedGap(options).main}px` }),
+          ...(hasLaidOut
+            ? {}
+            : estimated
+              ? {
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: estimated.width,
+                  height: estimated.height,
+                  transform: `translate(${estimated.x}px, ${estimated.y}px)`,
+                }
+              : { breakInside: 'avoid', marginBottom: `${gap.main}px` }),
           ...(isLeaving ? { pointerEvents: 'none' } : {}),
         },
         ref: (el: HTMLElement | null) => {
@@ -319,9 +446,15 @@ export function MasonryGrid(props: MasonryGridProps) {
     {
       ref: setContainerNode,
       className: 'mk-grid',
+      onFocus: onContainerFocusIn,
       style: hasLaidOut
         ? undefined
-        : { columns: resolvedSsrColumns(options), columnGap: `${resolvedGap(options).cross}px` },
+        : estimate
+          ? {
+              position: 'relative',
+              height: Math.max(0, ...estimate.items.map((rect) => rect.y + rect.height)),
+            }
+          : { columns: resolvedSsrColumns(options), columnGap: `${gap.cross}px` },
     },
     [
       ...itemChildren,

@@ -1,4 +1,17 @@
-import type { LaneSpec } from './types'
+import type { LaneBreakpoints, LaneSpec } from './types'
+
+const breakpointKeyCache = new WeakMap<LaneBreakpoints, number[]>()
+
+function breakpointKeys(spec: LaneBreakpoints): number[] {
+  const cached = breakpointKeyCache.get(spec)
+  if (cached) return cached
+  const keys = Object.keys(spec)
+    .filter((key) => key !== 'default')
+    .map(Number)
+    .sort((a, b) => a - b)
+  breakpointKeyCache.set(spec, keys)
+  return keys
+}
 
 export function resolveLaneCount(
   spec: LaneSpec,
@@ -13,10 +26,7 @@ export function resolveLaneCount(
     return Math.max(1, Math.floor(spec))
   }
 
-  const keys = Object.keys(spec)
-    .filter((key) => key !== 'default')
-    .map(Number)
-    .sort((a, b) => a - b)
+  const keys = breakpointKeys(spec)
   for (const key of keys) {
     if (crossContainerSize <= key) return Math.max(1, Math.floor(spec[key]))
   }

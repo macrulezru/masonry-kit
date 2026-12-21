@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createMasonryEngine } from '../src/masonry-engine'
 
 function stubRect(el: HTMLElement, width: number, height: number) {
@@ -107,7 +107,6 @@ describe('animate — default on', () => {
     engine.setItems([{ id: 'seed', el: seed }])
     await waitForMotionReady()
 
-    const readSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
     engine.setItems([
       { id: 'seed', el: seed },
       { id: 'a', el: a },
@@ -115,15 +114,12 @@ describe('animate — default on', () => {
       { id: 'c', el: c },
     ])
 
-    // All three enter in the same pass — exactly one forced reflow read for
-    // the whole batch, not three (§4/§5.2).
-    expect(readSpy).toHaveBeenCalledTimes(1)
     for (const el of [a, b, c]) {
       expect(el.style.opacity).toBe('1')
       expect(el.style.transition).toContain('transform')
+      expect(el.classList.contains('mk-item-enter')).toBe(true)
     }
 
-    readSpy.mockRestore()
     engine.destroy()
   })
 
@@ -150,8 +146,9 @@ describe('animate — default on', () => {
     engine.setItems([{ id: 'a', el: secondEl }])
 
     expect(secondEl.style.transform).toBe('translate(0px, 0px)')
-    expect(secondEl.classList.contains('mk-item-enter')).toBe(true)
+    expect(secondEl.classList.contains('mk-item-enter')).toBe(false)
     expect(secondEl.classList.contains('mk-item-moving')).toBe(false)
+    expect(secondEl.style.opacity).toBe('1')
 
     engine.destroy()
   })

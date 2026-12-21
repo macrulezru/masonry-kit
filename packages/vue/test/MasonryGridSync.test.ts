@@ -3,7 +3,14 @@ import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const { createMasonryEngine, engineMock } = vi.hoisted(() => {
-  const engineMock = { setItems: vi.fn(), on: vi.fn(() => () => {}), destroy: vi.fn(), setDragging: vi.fn() }
+  const engineMock = {
+    setItems: vi.fn(),
+    on: vi.fn(() => () => {}),
+    destroy: vi.fn(),
+    setDragging: vi.fn(),
+    updateOptions: vi.fn(),
+    getLayout: vi.fn(() => []),
+  }
   return { createMasonryEngine: vi.fn(() => engineMock), engineMock }
 })
 vi.mock('@macrulez/masonry-kit-core', async (importOriginal) => {
@@ -67,7 +74,7 @@ describe('MasonryGrid — item sync (mocked engine)', () => {
     wrapper.unmount()
   })
 
-  it('recreates the engine when options changes, since core has no live updateOptions', async () => {
+  it('updates the live engine when options change, instead of destroying it', async () => {
     const options = ref({ columns: 2 })
 
     const Host = defineComponent({
@@ -84,11 +91,10 @@ describe('MasonryGrid — item sync (mocked engine)', () => {
     options.value = { columns: 4 }
     await nextTick()
 
-    expect(engineMock.destroy).toHaveBeenCalledOnce()
-    expect(createMasonryEngine).toHaveBeenCalledTimes(2)
-    expect(createMasonryEngine.mock.calls[1]![1]).toMatchObject({ columns: 4 })
-    // Items lost when the old engine was destroyed are re-synced onto the new one.
-    expect(lastSetItemsCall()).toEqual([{ id: 'a', el: expect.any(HTMLElement) }])
+    expect(engineMock.updateOptions).toHaveBeenCalled()
+    expect(engineMock.updateOptions.mock.calls.at(-1)![0]).toMatchObject({ columns: 4 })
+    expect(engineMock.destroy).not.toHaveBeenCalled()
+    expect(createMasonryEngine).toHaveBeenCalledTimes(1)
 
     wrapper.unmount()
   })

@@ -35,7 +35,8 @@ describe('MasonryGrid — sortable (keyboard)', () => {
 
     const first = () => container.querySelectorAll('.mk-item')[0]!
     expect(first().getAttribute('tabindex')).toBe('0')
-    expect(first().getAttribute('role')).toBe('button')
+    expect(first().getAttribute('role')).toBeNull()
+    expect(first().getAttribute('aria-roledescription')).toBe('Reorderable item')
     expect(first().getAttribute('aria-pressed')).toBe('false')
 
     act(() => fireEvent.keyDown(first(), { key: ' ' })) // pick up 'a'

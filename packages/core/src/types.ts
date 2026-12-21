@@ -19,7 +19,7 @@ export interface MasonryOptions {
   minLaneSize?: number
   gap?: number | { main?: number; cross?: number }
   placement?: 'balanced' | 'ordered'
-  virtualize?: boolean | { overscan?: number }
+  virtualize?: boolean | 'auto' | { overscan?: number; threshold?: number }
   scrollContainer?: HTMLElement | 'self' | 'window'
   estimateSize?: (item: MasonryItemDescriptor) => number
   /** FLIP reflow and enter/leave fades. Default true. The opening pack (and the
@@ -28,6 +28,9 @@ export interface MasonryOptions {
   transitionDuration?: number
   transitionEasing?: string
   ssrColumns?: number
+  /** Known container cross-size for SSR/pre-measure packing. When set, adapters
+   *  can place items with the same skyline estimate the engine will confirm. */
+  ssrCrossSize?: number
 }
 
 export interface MasonryItemLayout {

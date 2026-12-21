@@ -35,7 +35,8 @@ describe('MasonryGrid — sortable (keyboard)', () => {
 
     const first = () => wrapper.findAll('.mk-item')[0]!
     expect(first().attributes('tabindex')).toBe('0')
-    expect(first().attributes('role')).toBe('button')
+    expect(first().attributes('role')).toBeUndefined()
+    expect(first().attributes('aria-roledescription')).toBe('Reorderable item')
     expect(first().attributes('aria-pressed')).toBe('false')
 
     await first().trigger('keydown', { key: ' ' }) // pick up 'a'

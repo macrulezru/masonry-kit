@@ -31,7 +31,7 @@ function layoutHandler() {
 }
 
 describe('MasonryGrid — virtualize (mocked engine)', () => {
-  it('renders nothing until the first layout event, instead of mounting every item and immediately discarding most of them', async () => {
+  it('renders an initial visible batch before the first layout event, instead of an empty grid or every item', async () => {
     const items = Array.from({ length: 50 }, (_, i) => ({ id: `item-${i}` }))
     const wrapper = mount(MasonryGrid, {
       props: { items, options: { virtualize: true } },
@@ -40,11 +40,12 @@ describe('MasonryGrid — virtualize (mocked engine)', () => {
     })
     await nextTick()
 
-    expect(wrapper.findAll('.mk-item')).toHaveLength(0)
-    // Every item is still sent to the engine (with `el: undefined`) so its
-    // estimate participates in the very first, DOM-free relayout.
+    const mounted = wrapper.findAll('.mk-item')
+    expect(mounted.length).toBeGreaterThan(0)
+    expect(mounted.length).toBeLessThan(50)
     expect(lastSetItemsCall()).toHaveLength(50)
-    expect(lastSetItemsCall().every((d) => d.el === undefined)).toBe(true)
+    expect(lastSetItemsCall().some((d) => d.el instanceof HTMLElement)).toBe(true)
+    expect(lastSetItemsCall().some((d) => d.el === undefined)).toBe(true)
 
     wrapper.unmount()
   })
