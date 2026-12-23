@@ -5,6 +5,8 @@ export interface MasonryItemDescriptor {
   rowSpan?: number
   aspectRatio?: number
   estimatedSize?: number
+  /** Extra main-axis pixels added on top of an `aspectRatio` estimate (card chrome such as a header). */
+  chromeMainSize?: number
   order?: number
 }
 
@@ -21,7 +23,14 @@ export interface MasonryOptions {
   placement?: 'balanced' | 'ordered'
   virtualize?: boolean | 'auto' | { overscan?: number; threshold?: number }
   scrollContainer?: HTMLElement | 'self' | 'window'
-  estimateSize?: (item: MasonryItemDescriptor) => number
+  estimateSize?: (item: MasonryItemDescriptor, crossSize: number) => number | undefined
+  /** Extra main-axis pixels added to every `aspectRatio` estimate. Per-item
+   *  `chromeMainSize` wins when both are set. */
+  chromeMainSize?: number
+  /** Keep off-screen virtualized slots mounted (hidden) instead of unmounting
+   *  them. Default true while virtualize is active. Adapters honor this;
+   *  the engine itself only measures the live window. */
+  recycle?: boolean
   /** FLIP reflow and enter/leave fades. Default true. The opening pack (and the
    *  measure pass right after) always snaps so the grid does not run into place. */
   animate?: boolean

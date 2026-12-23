@@ -116,6 +116,44 @@ describe('createMasonryEngine — vertical', () => {
 
     expect(received).toEqual(engine.getLayout())
   })
+
+  it('skips a second setItems() when descriptors and element refs are unchanged', () => {
+    const a = makeEl(0, 10)
+    container.append(a)
+
+    engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
+    let layouts = 0
+    engine.on('layout', () => {
+      layouts += 1
+    })
+    const descriptors = [{ id: 'a', el: a, aspectRatio: 1 }]
+    engine.setItems(descriptors)
+    expect(layouts).toBe(1)
+
+    engine.setItems([{ id: 'a', el: a, aspectRatio: 1 }])
+    expect(layouts).toBe(1)
+  })
+
+  it('repacks when item order changes even if every main size stays the same', () => {
+    const a = makeEl(0, 40)
+    const b = makeEl(0, 40)
+    container.append(a, b)
+
+    engine = createMasonryEngine(container, { columns: 1, gap: 0, minLaneSize: 200 })
+    engine.setItems([
+      { id: 'a', el: a },
+      { id: 'b', el: b },
+    ])
+    expect(engine.getLayout().find((item) => item.id === 'a')).toMatchObject({ y: 0 })
+    expect(engine.getLayout().find((item) => item.id === 'b')).toMatchObject({ y: 40 })
+
+    engine.setItems([
+      { id: 'b', el: b },
+      { id: 'a', el: a },
+    ])
+    expect(engine.getLayout().find((item) => item.id === 'b')).toMatchObject({ y: 0 })
+    expect(engine.getLayout().find((item) => item.id === 'a')).toMatchObject({ y: 40 })
+  })
 })
 
 describe('createMasonryEngine — unloaded images', () => {

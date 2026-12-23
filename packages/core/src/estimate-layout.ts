@@ -5,6 +5,27 @@ import type { MasonryItemDescriptor, MasonryItemLayout, MasonryOptions } from '.
 const DEFAULT_MIN_LANE_SIZE = 240
 const DEFAULT_GAP = 16
 
+/** Shared estimate chain used by the live engine and SSR packing.
+ *  1. `estimatedSize`  2. `aspectRatio` (+ chrome)  3. `estimateSize(item, crossSize)`. */
+export function estimateItemMainSize(
+  item: MasonryItemDescriptor,
+  crossSize: number,
+  direction: 'vertical' | 'horizontal',
+  chromeMainSize: number | undefined,
+  estimateSize: MasonryOptions['estimateSize'],
+): number | undefined {
+  if (item.estimatedSize !== undefined) return item.estimatedSize
+  if (item.aspectRatio) {
+    const frame = direction === 'vertical' ? crossSize / item.aspectRatio : crossSize * item.aspectRatio
+    return frame + (item.chromeMainSize ?? chromeMainSize ?? 0)
+  }
+  if (estimateSize) {
+    const estimated = estimateSize(item, crossSize)
+    if (estimated !== undefined) return estimated
+  }
+  return undefined
+}
+
 export function computeEstimatedLayout(
   items: readonly MasonryItemDescriptor[],
   options: MasonryOptions,
@@ -37,11 +58,7 @@ export function computeEstimatedLayout(
     const crossSize = span * laneSize + (span - 1) * gapCross
     crossSizes.set(item.id, crossSize)
 
-    let mainSize = item.estimatedSize
-    if (mainSize === undefined && item.aspectRatio) {
-      mainSize = direction === 'vertical' ? crossSize / item.aspectRatio : crossSize * item.aspectRatio
-    }
-    if (mainSize === undefined && options.estimateSize) mainSize = options.estimateSize(item)
+    let mainSize = estimateItemMainSize(item, crossSize, direction, options.chromeMainSize, options.estimateSize)
     if (mainSize === undefined) mainSize = crossSize
 
     mainSizes.set(item.id, mainSize)

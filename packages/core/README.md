@@ -21,7 +21,7 @@ monorepo. Framework adapters:
 - **One axis-agnostic engine, not two** — [`masonry-engine.ts`](./src/masonry-engine.ts) shares its geometry between `direction: 'vertical'` (columns) and `'horizontal'` (rows); internally everything is "lane"/"main"/"cross", mapped to physical axes only at the edges
 - **`ResizeObserver`-batched relayout** — every observed element's resize is batched into one `requestAnimationFrame`-scheduled recompute ([`resize-watcher.ts`](./src/resize-watcher.ts)), so a dozen images finishing `load` in the same frame trigger one relayout, not a dozen
 - **Transform-based positioning** — every item gets `position: absolute` and `transform: translate(x, y)`, never `top`/`left`, so a reflow is compositor-only, not a layout-triggering one
-- **Virtualization** (`virtualize`) — a two-phase layout for large lists: items outside the visible range (± `overscan`) skip real DOM measurement entirely and use `estimatedSize`/`aspectRatio`/`estimateSize()` instead; `getVisibleIds()` reports which ids should actually have a mounted element right now
+- **Virtualization** (`virtualize`) — a two-phase layout for large lists: items outside the visible range (± `overscan`) skip real DOM measurement and use `estimatedSize`/`aspectRatio` (+ optional `chromeMainSize`)/`estimateSize(item, crossSize)` instead; `getVisibleIds()` reports which ids are inside the live window. Framework adapters recycle off-screen slots by default (hide, don't destroy) and only observe the live window
 - **FLIP-animated reflow, opacity-only enter/leave** — `animate: true` (default) transitions `transform` on reflow and fades new/removed items via `opacity`, entirely through inline styles, zero required CSS
 - **`setDragging(id | null)`** — excludes an item from packing/positioning entirely, for building your own drag or keyboard-reorder interaction on top; re-including it FLIP-animates from wherever you last positioned it into its packed slot instead of snapping there
 - **`resolveSsrColumns()`** — the CSS `columns` count a framework adapter renders before the engine exists (SSR, pre-hydration), resolved without measuring anything; the engine itself never reads it
@@ -107,15 +107,20 @@ A wider item pulls the skyline up to the tallest of every lane it covers — no 
 ```ts
 const engine = createMasonryEngine(container, {
   virtualize: { overscan: 800 },
-  estimateSize: (item) => item.estimatedHeight ?? 200,
+  chromeMainSize: 48, // card header, added on top of aspectRatio
+  estimateSize: (item, crossSize) => item.estimatedHeight ?? crossSize,
 })
 
 engine.on('layout', ({ visibleIds }) => {
-  // mount/unmount your own elements for visibleIds only
+  // show slots for visibleIds; adapters keep recently hidden slots mounted
 })
 ```
 
-Items outside the visible window are positioned from an estimate and never measured until they actually scroll into range.
+Items outside the visible window are positioned from an estimate and are not remeasured while hidden. A previously measured `measuredMainSize` is kept when the element stays alive off-screen.
+
+Estimate priority: `estimatedSize`, then `aspectRatio` (frame height plus `chromeMainSize` on the item or the grid), then `estimateSize(item, crossSize)`, then the engine fallback.
+
+Without `scrollContainer`, a vertical grid listens on `window`. A page whose list scrolls inside an overflow panel should pass that element. If `scrollContainer` is omitted, the engine also walks ancestors and binds the nearest overflow scroller when it finds one.
 
 #### Horizontal direction
 

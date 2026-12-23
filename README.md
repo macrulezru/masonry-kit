@@ -26,7 +26,7 @@ packs it.
 - **Skyline packing generalized to spans** — classic shortest-lane masonry, extended to bento-style `colSpan`/`rowSpan` cards from the first line of code, not bolted on afterward; `'balanced'` (default) picks the least-filled lane group for each item, `'ordered'` keeps strict round-robin instead
 - **One axis-agnostic engine for both directions** — `direction: 'vertical'` (columns) and `'horizontal'` (rows) share the same core geometry, not two separate algorithms to keep in sync
 - **Transform-based positioning, not CSS `columns`/Grid masonry** — every item is measured via `ResizeObserver` and placed with `transform: translate()`, so a reflow never triggers layout of its own, and an image's height changing after `load` re-packs the grid automatically
-- **Virtualization built in** (`virtualize`) — a two-phase layout for large lists: items outside the visible range (± overscan) skip real DOM measurement entirely and use an estimated size instead, so relayout stays cheap regardless of list size. Adapters default to `virtualize: 'auto'`, which turns this on once the list reaches 40 items
+- **Virtualization built in** (`virtualize`) — a two-phase layout for large lists: items outside the visible range (± overscan) skip real DOM measurement and use an estimated size instead, so relayout stays cheap regardless of list size. Adapters recycle recently seen cards (hide, don't remount) and default to `virtualize: 'auto'`, which turns this on once the list reaches 40 items
 - **FLIP-animated reflow** — items slide into their new slot instead of teleporting, and fade in/out on add/remove, entirely via inline styles (zero required CSS)
 - **SSR-safe** — a CSS `columns` approximation renders before the engine exists (server-side, and for the one client frame before the first real measurement), then swaps to the exact layout in the same frame it measures
 - **Keyboard-reorderable items** (`sortable`) — pick up/move/drop via space and arrow keys, announced through a live region; pointer/touch drag was tried and deliberately left out — masonry's skyline packing makes a live pointer-drag reflow inherently unpredictable (which neighbor ends up where depends on the exact path the cursor took, not just where it landed) in a way a discrete keyboard step isn't
@@ -158,11 +158,12 @@ engine.setItems([
 ```ts
 const engine = createMasonryEngine(container, {
   virtualize: { overscan: 800 },
-  estimateSize: (item) => item.estimatedHeight ?? 200,
+  chromeMainSize: 48,
+  estimateSize: (item, crossSize) => item.estimatedHeight ?? crossSize,
 })
 ```
 
-Only items within the visible range (± `overscan`) get measured; the rest are positioned from an estimate until they scroll into view.
+Only items within the visible range (± `overscan`) get measured; the rest are positioned from an estimate until they scroll into view. Adapters keep recently seen slots mounted and hidden so a card that returns to the window is the same instance.
 
 #### Horizontal shelf
 

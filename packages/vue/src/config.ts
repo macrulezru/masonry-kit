@@ -14,6 +14,10 @@ export type MasonryDefaults = Pick<
   | 'ssrColumns'
   | 'ssrCrossSize'
   | 'virtualize'
+  | 'chromeMainSize'
+  | 'recycle'
+  | 'estimateSize'
+  | 'scrollContainer'
 >
 
 export const masonryDefaults: MasonryDefaults = {}
