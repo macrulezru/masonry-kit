@@ -33,6 +33,7 @@ export interface MasonryGridItem {
   rowSpan?: number
   aspectRatio?: number
   estimatedSize?: number
+  chromeMainSize?: number
   order?: number
   [key: string]: unknown
 }
@@ -71,9 +72,39 @@ const visuallyHidden: CSSProperties = {
   border: 0,
 }
 
+const hiddenSlotStyle: CSSProperties = {
+  visibility: 'hidden',
+  pointerEvents: 'none',
+}
+
 function sameIds(a: Set<string>, b: Set<string>): boolean {
   if (a.size !== b.size) return false
   for (const id of a) if (!b.has(id)) return false
+  return true
+}
+
+function recycleLimit(visibleCount: number): number {
+  return Math.max(24, visibleCount * 2)
+}
+
+function descriptorsEqual(a: MasonryItemDescriptor[], b: MasonryItemDescriptor[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i]!
+    const right = b[i]!
+    if (
+      left.id !== right.id ||
+      left.el !== right.el ||
+      left.colSpan !== right.colSpan ||
+      left.rowSpan !== right.rowSpan ||
+      left.aspectRatio !== right.aspectRatio ||
+      left.estimatedSize !== right.estimatedSize ||
+      left.chromeMainSize !== right.chromeMainSize ||
+      left.order !== right.order
+    ) {
+      return false
+    }
+  }
   return true
 }
 
@@ -137,9 +168,13 @@ export function MasonryGrid(props: MasonryGridProps) {
   const itemEls = useRef(new Map<string, HTMLElement>())
   const engineRef = useRef<MasonryEngine | null>(null)
   const lastLayoutRef = useRef<MasonryItemLayout[]>([])
+  const lastDescriptors = useRef<MasonryItemDescriptor[] | null>(null)
+  const hiddenSeq = useRef(new Map<string, number>())
+  const hideClock = useRef(0)
 
   const [hasLaidOut, setHasLaidOut] = useState(false)
   const [visibleIds, setVisibleIds] = useState<Set<string> | null>(() => initialVisibleSet(items, options))
+  const [recycledIds, setRecycledIds] = useState<Set<string>>(new Set())
   const [leaving, setLeaving] = useState<Map<string, MasonryGridItem>>(new Map())
   const [focusedId, setFocusedId] = useState<string | null>(null)
   const itemCache = useRef(new Map<string, MasonryGridItem>())
@@ -155,6 +190,13 @@ export function MasonryGrid(props: MasonryGridProps) {
   onLayoutRef.current = onLayout
   const focusedIdRef = useRef(focusedId)
   focusedIdRef.current = focusedId
+  const leavingRef = useRef(leaving)
+  leavingRef.current = leaving
+  const recycledIdsRef = useRef(recycledIds)
+  recycledIdsRef.current = recycledIds
+
+  const virtualizeActive = isVirtualizeActive(options.virtualize, items.length)
+  const recycleActive = virtualizeActive && options.recycle !== false
 
   const renderedItems = useMemo(() => {
     const base =
@@ -162,13 +204,48 @@ export function MasonryGrid(props: MasonryGridProps) {
         ? items
         : items.filter((item) => {
             const id = getItemId(item)
-            return visibleIds.has(id) || focusedId === id
+            if (visibleIds.has(id) || focusedId === id) return true
+            return recycleActive && recycledIds.has(id)
           })
     if (leaving.size === 0) return base
     const baseIds = new Set(base.map((item) => getItemId(item)))
     const ghosts = [...leaving.values()].filter((item) => !baseIds.has(getItemId(item)))
     return ghosts.length === 0 ? base : [...base, ...ghosts]
-  }, [items, visibleIds, leaving, focusedId])
+  }, [items, visibleIds, leaving, focusedId, recycledIds, recycleActive])
+
+  function syncRecyclePool(visible: Set<string>) {
+    const currentOptions = optionsRef.current
+    const active =
+      isVirtualizeActive(currentOptions.virtualize, itemsRef.current.length) && currentOptions.recycle !== false
+    if (!active) {
+      if (recycledIdsRef.current.size > 0) setRecycledIds(new Set())
+      hiddenSeq.current.clear()
+      return
+    }
+
+    const liveIds = new Set(itemsRef.current.map((item) => getItemId(item)))
+    const next = new Set<string>()
+    for (const id of itemEls.current.keys()) {
+      if (!liveIds.has(id) || leavingRef.current.has(id)) continue
+      if (visible.has(id) || focusedIdRef.current === id) {
+        hiddenSeq.current.delete(id)
+        continue
+      }
+      next.add(id)
+      if (!hiddenSeq.current.has(id)) hiddenSeq.current.set(id, ++hideClock.current)
+    }
+
+    const limit = recycleLimit(visible.size)
+    if (next.size > limit) {
+      const ranked = [...next].sort((a, b) => (hiddenSeq.current.get(a) ?? 0) - (hiddenSeq.current.get(b) ?? 0))
+      for (const id of ranked.slice(0, next.size - limit)) {
+        next.delete(id)
+        hiddenSeq.current.delete(id)
+      }
+    }
+
+    if (!sameIds(recycledIdsRef.current, next)) setRecycledIds(next)
+  }
 
   function syncItemsNow() {
     const engine = engineRef.current
@@ -182,9 +259,12 @@ export function MasonryGrid(props: MasonryGridProps) {
         rowSpan: item.rowSpan,
         aspectRatio: item.aspectRatio,
         estimatedSize: item.estimatedSize,
+        chromeMainSize: item.chromeMainSize,
         order: item.order,
       }
     })
+    if (lastDescriptors.current && descriptorsEqual(lastDescriptors.current, descriptors)) return
+    lastDescriptors.current = descriptors
     engine.setItems(descriptors)
   }
 
@@ -242,6 +322,9 @@ export function MasonryGrid(props: MasonryGridProps) {
     previousIds.current = new Set(itemsRef.current.map((item) => getItemId(item)))
     itemCache.current.clear()
     for (const item of itemsRef.current) itemCache.current.set(getItemId(item), item)
+    lastDescriptors.current = null
+    hiddenSeq.current.clear()
+    setRecycledIds(new Set())
 
     const engine = createMasonryEngine(containerNode, options)
     engineRef.current = engine
@@ -252,9 +335,11 @@ export function MasonryGrid(props: MasonryGridProps) {
       if (isVirtualizeActive(optionsRef.current.virtualize, itemsRef.current.length)) {
         const next = new Set(payload.visibleIds)
         if (focusedIdRef.current) next.add(focusedIdRef.current)
+        syncRecyclePool(next)
         setVisibleIds((prev) => (prev && sameIds(prev, next) ? prev : next))
       } else {
         setVisibleIds((prev) => (prev === null ? prev : null))
+        syncRecyclePool(new Set())
       }
     })
 
@@ -266,6 +351,7 @@ export function MasonryGrid(props: MasonryGridProps) {
       for (const [id, el] of itemEls.current) {
         if (el === item) {
           setFocusedId(id)
+          engine.setFocused?.(id)
           return
         }
       }
@@ -274,9 +360,11 @@ export function MasonryGrid(props: MasonryGridProps) {
       const next = event.relatedTarget
       if (next instanceof Node && containerNode.contains(next)) return
       setFocusedId(null)
+      engine.setFocused?.(null)
     }
     containerNode.addEventListener('focusin', onFocusIn)
     containerNode.addEventListener('focusout', onFocusOut)
+    engine.setFocused?.(focusedIdRef.current)
 
     return () => {
       unsubscribe()
@@ -298,7 +386,7 @@ export function MasonryGrid(props: MasonryGridProps) {
 
   useIsomorphicLayoutEffect(() => {
     syncItemsNow()
-  }, [containerNode, options, renderedItems])
+  }, [containerNode, options, renderedItems, items])
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null)
   const [liveMessage, setLiveMessage] = useState('')
@@ -375,6 +463,7 @@ export function MasonryGrid(props: MasonryGridProps) {
     for (const [id, el] of itemEls.current) {
       if (el === item) {
         setFocusedId(id)
+        engineRef.current?.setFocused?.(id)
         return
       }
     }
@@ -389,6 +478,7 @@ export function MasonryGrid(props: MasonryGridProps) {
             rowSpan: item.rowSpan,
             aspectRatio: item.aspectRatio,
             estimatedSize: item.estimatedSize,
+            chromeMainSize: item.chromeMainSize,
             order: item.order,
           })),
           options,
@@ -401,10 +491,11 @@ export function MasonryGrid(props: MasonryGridProps) {
   const itemChildren = renderedItems.map((item) => {
     const id = getItemId(item)
     const isLeaving = leaving.has(id)
+    const isHidden = recycleActive && visibleIds !== null && !visibleIds.has(id) && focusedId !== id && !isLeaving
     const estimated = estimateById?.get(id)
     const sortableAttrs = sortable
       ? {
-          tabIndex: 0,
+          tabIndex: isHidden ? -1 : 0,
           'aria-roledescription': 'Reorderable item',
           'aria-describedby': instructionsId,
           'aria-pressed': activeDragId === id ? 'true' : 'false',
@@ -416,6 +507,8 @@ export function MasonryGrid(props: MasonryGridProps) {
       {
         key: id,
         className: 'mk-item',
+        'aria-hidden': isHidden ? true : undefined,
+        inert: isHidden ? true : undefined,
         style: {
           ...(hasLaidOut
             ? {}
@@ -430,6 +523,7 @@ export function MasonryGrid(props: MasonryGridProps) {
                 }
               : { breakInside: 'avoid', marginBottom: `${gap.main}px` }),
           ...(isLeaving ? { pointerEvents: 'none' } : {}),
+          ...(isHidden ? hiddenSlotStyle : {}),
         },
         ref: (el: HTMLElement | null) => {
           if (el) itemEls.current.set(id, el)

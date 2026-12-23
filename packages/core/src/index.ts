@@ -2,7 +2,7 @@ export { createMasonryEngine } from './masonry-engine'
 export type { MasonryEngine } from './masonry-engine'
 export { resolveSsrColumns } from './lanes'
 export { optionsEqual } from './options-equal'
-export { computeEstimatedLayout } from './estimate-layout'
+export { computeEstimatedLayout, estimateItemMainSize } from './estimate-layout'
 export { findVisualNeighbor } from './neighbors'
 export type { NeighborDirection } from './neighbors'
 export {

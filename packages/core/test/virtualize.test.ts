@@ -119,6 +119,46 @@ describe('virtualize — size estimation chain', () => {
     warnSpy.mockRestore()
   })
 
+  it('adds chromeMainSize on top of an aspectRatio estimate', () => {
+    const container = makeScrollSelfContainer(500, 1000)
+    document.body.appendChild(container)
+
+    engine = createMasonryEngine(container, {
+      columns: 1,
+      gap: 0,
+      minLaneSize: 200,
+      virtualize: true,
+      scrollContainer: 'self',
+      chromeMainSize: 40,
+    })
+    engine.setItems([
+      { id: 'grid', aspectRatio: 2 },
+      { id: 'item', aspectRatio: 2, chromeMainSize: 16 },
+    ])
+
+    expect(engine.getLayout().find((i) => i.id === 'grid')!.height).toBe(290) // 500/2 + 40
+    expect(engine.getLayout().find((i) => i.id === 'item')!.height).toBe(266) // 500/2 + 16, item wins
+  })
+
+  it('passes the item cross size as the second argument to estimateSize', () => {
+    const container = makeScrollSelfContainer(500, 1000)
+    document.body.appendChild(container)
+    const estimateSize = vi.fn((_item: { id: string }, crossSize: number) => crossSize / 2)
+
+    engine = createMasonryEngine(container, {
+      columns: 1,
+      gap: 0,
+      minLaneSize: 200,
+      virtualize: true,
+      scrollContainer: 'self',
+      estimateSize,
+    })
+    engine.setItems([{ id: 'a' }])
+
+    expect(estimateSize).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 500)
+    expect(engine.getLayout()[0]!.height).toBe(250)
+  })
+
   it('still uses estimatedSize and aspectRatio when virtualize is off, so every item keeps a reserved slot', () => {
     const container = makeEl(500, 0)
     document.body.appendChild(container)
@@ -161,6 +201,45 @@ describe('virtualize — real measurement', () => {
     mounted = false
     engine.relayout()
     expect(engine.getLayout()[0]!.height).toBe(123)
+  })
+
+  it('does not keep a hidden recycled element in the observed set, and still remembers its measured size', () => {
+    const container = makeScrollSelfContainer(500, 150)
+    document.body.appendChild(container)
+
+    const observeSpy = vi.spyOn(ResizeObserver.prototype, 'observe')
+    const unobserveSpy = vi.spyOn(ResizeObserver.prototype, 'unobserve')
+
+    const els = Array.from({ length: 5 }, () => {
+      const el = makeEl(0, 100)
+      Object.defineProperty(el, 'offsetHeight', { value: 100, configurable: true })
+      container.appendChild(el)
+      return el
+    })
+
+    engine = createMasonryEngine(container, {
+      columns: 1,
+      gap: 0,
+      minLaneSize: 200,
+      virtualize: { overscan: 0 },
+      scrollContainer: 'self',
+    })
+    engine.setItems(els.map((el, i) => ({ id: `item-${i}`, el, aspectRatio: 5 })))
+
+    expect(engine.getVisibleIds().sort()).toEqual(['item-0', 'item-1'])
+    expect(engine.getLayout().find((i) => i.id === 'item-0')!.height).toBe(100)
+
+    const hidden = els[4]!
+    expect(observeSpy.mock.calls.some(([el]) => el === hidden)).toBe(true) // first layout measures every mounted el
+    expect(unobserveSpy.mock.calls.some(([el]) => el === hidden)).toBe(true)
+
+    Object.defineProperty(hidden, 'offsetHeight', { value: 400, configurable: true })
+    stubRect(hidden, 0, 400)
+    engine.relayout()
+    expect(engine.getLayout().find((i) => i.id === 'item-4')!.height).toBe(100)
+
+    observeSpy.mockRestore()
+    unobserveSpy.mockRestore()
   })
 })
 
@@ -238,6 +317,36 @@ describe('virtualize — scroll listener', () => {
 
     engine = createMasonryEngine(container, { direction: 'horizontal', virtualize: true })
     expect(addSpy).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true })
+  })
+
+  it('listens on the nearest overflow ancestor when scrollContainer is omitted', () => {
+    const scroller = document.createElement('div')
+    scroller.style.overflowY = 'auto'
+    document.body.appendChild(scroller)
+    const container = makeEl(500, 0)
+    scroller.appendChild(container)
+    const scrollerSpy = vi.spyOn(scroller, 'addEventListener')
+    const windowSpy = vi.spyOn(window, 'addEventListener')
+
+    engine = createMasonryEngine(container, { virtualize: true })
+    expect(scrollerSpy).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true })
+    expect(windowSpy).not.toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true })
+
+    scrollerSpy.mockRestore()
+    windowSpy.mockRestore()
+  })
+
+  it('still listens on window when no overflow ancestor exists', () => {
+    const wrapper = document.createElement('div')
+    document.body.appendChild(wrapper)
+    const container = makeEl(500, 0)
+    wrapper.appendChild(container)
+    const addSpy = vi.spyOn(window, 'addEventListener')
+
+    engine = createMasonryEngine(container, { virtualize: true })
+    expect(addSpy).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true })
+
+    addSpy.mockRestore()
   })
 
   it('attaches no scroll listener at all when virtualize is off', () => {

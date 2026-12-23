@@ -19,7 +19,7 @@ monorepo.
 - **`<MasonryGrid>`** — render-prop component: calls `children(item)` for each item, wraps the result in a measured wrapper `<div>`, forwards it to the engine, and applies its resolved position
 - **`useMasonry()`** — low-level hook for when the render-prop component doesn't fit; you own the item elements, this wires the engine to a container and keeps it synced with `options.items`
 - **Bento spans** — `colSpan`/`rowSpan` per item, same as core
-- **Virtualization** — `options.virtualize` renders a wrapper/render call only for currently visible items; the rest exist only as an estimate inside the engine, not in the DOM
+- **Virtualization** — `options.virtualize` keeps the live window measurable; off-screen cards that already mounted stay in the DOM, hidden and recycled, until the recycle cap evicts the oldest ones. Cards that have never entered the window stay unmounted
 - **FLIP-animated reflow, add/remove fade** — `options.animate` (default `true`); a removed item's wrapper stays mounted for `transitionDuration` so core's leave fade-out actually gets to play instead of being cut short by an immediate unmount
 - **`sortable` keyboard reordering** — every item becomes keyboard-reorderable (space/enter to pick up, arrow keys to move, space/enter to drop, escape to cancel), announced through a live region; never mutates `items` — calls `onReorder` with the new array
 - **SSR-safe out of the box** — renders a CSS `columns` approximation until the engine's first real layout, using `useLayoutEffect`'s SSR-safe fallback under the hood
@@ -34,7 +34,7 @@ The same capabilities as the Vue adapter, for a React codebase — the same core
 - **A React app needs the same masonry layout a Vue app already has** — a design system, or a project mid-migration where the packing behavior should be identical regardless of which framework a given screen is written in.
 - **A gallery/feed of cards with naturally differing heights** — `<MasonryGrid>` packs them into balanced columns; update `items` and it relayouts on its own, no manual relayout call.
 - **A bento-style dashboard with some cards wider than others** — `colSpan` on the item object is the whole API, no separate CSS Grid template to keep in sync with the data.
-- **A list large enough that mounting every card at once is expensive** — `options.virtualize` keeps only the currently visible window's cards actually in the DOM.
+- **A list large enough that mounting every card at once is expensive** — `options.virtualize` measures only the live window and recycles recently seen cards instead of remounting them on the way back.
 - **A reorderable list that needs to be keyboard-accessible, not just draggable** — `sortable` gives pick-up/move/drop via the keyboard with ARIA live-region announcements built in.
 
 ---
@@ -80,12 +80,16 @@ function Gallery() {
 #### Virtualizing a large list
 
 ```tsx
-<MasonryGrid items={items} options={{ virtualize: { overscan: 800 }, minLaneSize: 200 }}>
+<MasonryGrid items={items} options={{ virtualize: { overscan: 800 }, minLaneSize: 200, chromeMainSize: 48 }}>
   {(item) => <Card item={item} />}
 </MasonryGrid>
 ```
 
-Only items inside the visible range (± `overscan`) actually get rendered — the rest exist only as an estimate until they scroll into view.
+Items inside the visible range (± `overscan`) are measured. A card that has already mounted stays in the DOM when it leaves the window: it is hidden and shown again as the same instance when it returns. Recycle keeps at most `max(24, 2 × visible count)` hidden slots. Pass `recycle: false` to unmount off-screen cards instead.
+
+`chromeMainSize` is extra main-axis pixels added to an `aspectRatio` estimate. `estimateSize(item, crossSize)` receives the column width as its second argument.
+
+If the grid scrolls inside a panel rather than the window, pass that element as `scrollContainer`. When it is omitted, the engine looks for the nearest overflow ancestor and otherwise uses `window`.
 
 #### Keyboard-reorderable items (`sortable`)
 

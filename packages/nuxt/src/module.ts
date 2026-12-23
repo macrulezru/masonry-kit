@@ -15,6 +15,8 @@ export interface ModuleOptions {
   ssrColumns?: number
   ssrCrossSize?: number
   virtualize?: boolean | 'auto' | { overscan?: number; threshold?: number }
+  chromeMainSize?: number
+  recycle?: boolean
 }
 
 const masonryKitModule: NuxtModule<ModuleOptions> = defineNuxtModule<ModuleOptions>({

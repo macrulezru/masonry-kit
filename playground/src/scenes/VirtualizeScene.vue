@@ -27,8 +27,9 @@ async function onLayout() {
   <section class="scene">
     <p class="scene-intro">
       <code>virtualize: true</code> on {{ TOTAL.toLocaleString() }} cards — only the ones within the viewport (±
-      <code>overscan</code>) actually mount; the rest exist purely as an estimated position inside the engine (§3.5), no
-      DOM node at all. Scroll and watch the counter track it live.
+      <code>overscan</code>) are measured. Cards that have already appeared stay mounted and hidden when they leave the
+      window, then reuse the same slot on the way back. Recycle caps how many hidden cards stay in the DOM. Scroll and
+      watch the counter track it live.
     </p>
     <p class="scene-stat">
       <strong>{{ mountedCount }}</strong> / {{ TOTAL.toLocaleString() }} cards currently in the DOM

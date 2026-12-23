@@ -51,6 +51,8 @@ describe('MasonryGrid — item sync (mocked engine)', () => {
         colSpan: undefined,
         rowSpan: undefined,
         aspectRatio: undefined,
+        estimatedSize: undefined,
+        chromeMainSize: undefined,
         order: undefined,
       },
     ])

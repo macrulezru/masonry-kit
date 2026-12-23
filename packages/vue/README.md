@@ -22,7 +22,7 @@ keyboard reordering, SSR fallback).
 - **`<MasonryGrid>`** — slot-per-item component: wraps each item's `#item` slot content in a measured wrapper `<div>`, forwards it to the engine, and applies its resolved position
 - **`useMasonry()`** — low-level composable for when the slot-per-item component doesn't fit; you own the item elements, this wires the engine to a container and keeps it synced with reactive `items`
 - **Bento spans** — `colSpan`/`rowSpan` per item, same as core
-- **Virtualization** — `options.virtualize` renders a wrapper/slot only for currently visible items; the rest exist only as an estimate inside the engine, not in the DOM
+- **Virtualization** — `options.virtualize` keeps the live window measurable; off-screen cards that already mounted stay in the DOM, hidden and recycled, until the recycle cap evicts the oldest ones. Cards that have never entered the window stay unmounted
 - **FLIP-animated reflow, add/remove fade** — `options.animate` (default `true`); a removed item's wrapper stays mounted for `transitionDuration` so core's leave fade-out actually gets to play instead of being cut short by an immediate unmount
 - **`sortable` keyboard reordering** — every item becomes keyboard-reorderable (space/enter to pick up, arrow keys to move, space/enter to drop, escape to cancel), announced through a live region; never mutates `items` — emits `reorder` with the new array, same idea as `v-model`
 - **SSR-safe out of the box** — renders a CSS `columns` approximation until the engine's first real layout, no `<ClientOnly>` needed
@@ -36,7 +36,7 @@ keyboard reordering, SSR fallback).
 
 - **A gallery/feed of cards with naturally differing heights** — `<MasonryGrid>` packs them into balanced columns reactively; add/remove/reorder `items` and it relayouts on its own, no manual relayout call needed.
 - **A bento-style dashboard with some cards wider than others** — `colSpan` on the item object is the whole API, no separate CSS Grid template to keep in sync with the data.
-- **A list large enough that mounting every card at once is expensive** — `options.virtualize` keeps only the currently visible window's cards actually in the DOM.
+- **A list large enough that mounting every card at once is expensive** — `options.virtualize` measures only the live window and recycles recently seen cards instead of remounting them on the way back.
 - **A reorderable list that needs to be keyboard-accessible, not just draggable** — `sortable` gives pick-up/move/drop via the keyboard with ARIA live-region announcements built in, no separate accessibility pass.
 - **A Nuxt/SSR page rendering this grid** — no flash of unstyled or stacked content; a CSS `columns` approximation renders immediately server-side, swapped for the real layout the instant the engine measures on the client.
 
@@ -85,14 +85,18 @@ const items = [{ id: 'a' }, { id: 'b', colSpan: 2 }, { id: 'c' }]
 #### Virtualizing a large list
 
 ```vue
-<MasonryGrid :items="items" :options="{ virtualize: { overscan: 800 }, minLaneSize: 200 }">
+<MasonryGrid :items="items" :options="{ virtualize: { overscan: 800 }, minLaneSize: 200, chromeMainSize: 48 }">
   <template #item="{ item }">
     <Card :item="item" />
   </template>
 </MasonryGrid>
 ```
 
-Only items inside the visible range (± `overscan`) actually get a wrapper/slot mounted — the rest exist only as an estimate until they scroll into view.
+Items inside the visible range (± `overscan`) are measured. A card that has already mounted stays in the DOM when it leaves the window: it is hidden (`visibility: hidden`, no pointer events, out of tab order) and shown again as the same slot instance when it returns. Recycle keeps at most `max(24, 2 × visible count)` hidden slots and evicts the oldest. Pass `recycle: false` to restore the previous unmount-off-screen behavior.
+
+`chromeMainSize` is extra main-axis pixels added to an `aspectRatio` estimate (for example a card header). `estimateSize(item, crossSize)` receives the column width as its second argument.
+
+If the grid scrolls inside a panel rather than the window, pass that element as `scrollContainer`. When it is omitted, the engine looks for the nearest overflow ancestor and otherwise uses `window`.
 
 #### Keyboard-reorderable items (`sortable`)
 
